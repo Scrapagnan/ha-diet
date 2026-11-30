@@ -16,9 +16,9 @@ const ctx = {
   crypto: globalThis.crypto, // uid() in the panel
   CustomEvent: class { constructor(type, init) { this.type = type; Object.assign(this, init); } },
 };
-const { expandItem, fmtItem, resolveMeal, cleanProfile, cleanRecipe, setRecipeQty, matchRecipes, cadenceRange, sumItems, nearestMeal, SharedDietPanel, todoAddHtml } = loadPanel(ctx, [
+const { expandItem, fmtItem, resolveMeal, cleanProfile, cleanRecipe, setRecipeQty, matchRecipes, cadenceRange, sumItems, nearestMeal, SharedDietPanel, todoAddHtml, todayPlan } = loadPanel(ctx, [
   "expandItem", "fmtItem", "resolveMeal", "cleanProfile", "cleanRecipe", "setRecipeQty", "matchRecipes", "cadenceRange", "sumItems",
-  "nearestMeal", "SharedDietPanel", "todoAddHtml",
+  "nearestMeal", "SharedDietPanel", "todoAddHtml", "todayPlan",
 ]);
 // Recipe draft cleaning: trims, drops alternatives without food and ingredients left without any, keeps ids and rev, rejects negative quantities.
 {
@@ -976,6 +976,31 @@ const RECIPES = {
   assert.deepEqual(groups(mk("a", "Anna", ["gone"]), mk("b", "Bruno")), ["Anna", "Bruno"]);
   // Same name and time: separate cards ordered by profile name.
   assert.deepEqual(groups(mk("z", "Zoe", []), mk("a", "Anna", [])), ["Anna", "Zoe"]);
+  // Oggi shows only the current user's meals and those shared with them; no own profile = everything.
+  const anna = { ...mk("a", "Anna", ["b"]), user_id: "u1" };
+  p._hass = { user: { id: "u1" } };
+  assert.deepEqual(groups(anna, mk("b", "Bruno", ["a"]), mk("c", "Carla", [])), ["Anna+Bruno"]);
+  assert.deepEqual(groups({ ...anna, week: Object.fromEntries([0, 1, 2, 3, 4, 5, 6].map((d) => [d, []])) }, mk("b", "Bruno")), []);
+  p._hass = { user: { id: "nobody" } };
+  assert.deepEqual(groups(anna, mk("b", "Bruno", ["a"]), mk("c", "Carla", [])), ["Anna+Bruno", "Carla"]);
+  // Own profile disabled: everyone's meals (the disabled profile itself has none in Oggi).
+  p._hass = { user: { id: "u1" } };
+  assert.deepEqual(groups({ ...anna, disabled: true }, mk("b", "Bruno", ["a"]), mk("c", "Carla", [])), ["Bruno", "Carla"]);
+  p._hass = undefined;
+  // Next meal and the switch to tomorrow follow the filter. At 23:00 Carla's unshared 07:00 tomorrow is the nearest
+  // overall (Oggi would turn to tomorrow); for Anna it is her own 13:00 today, so Oggi stays on today.
+  const carla = mk("c", "Carla", []);
+  for (const d in carla.week) carla.week[d] = [{ ...carla.week[d][0], id: "mc", name: "Colazione", time: "07:00" }];
+  const profs = { a: anna, b: mk("b", "Bruno", ["a"]), c: carla };
+  const late = new Date(2026, 10, 12, 23, 0);
+  const mine = todayPlan(profs, {}, late, "a");
+  assert.equal(mine.tomorrow, false);
+  assert.equal(mine.next.name, "Pranzo");
+  assert.equal(mine.next.tomorrow, undefined);
+  assert.deepEqual(plain(mine.list.map((g) => g.rows.map((r) => r.p.name).join("+"))), ["Anna+Bruno"]);
+  const all = todayPlan(profs, {}, late);
+  assert.equal(all.tomorrow, true);
+  assert.equal(all.next.name, "Colazione");
   // cleanProfile keeps a list, drops null/absent.
   const draft = mk("a", "Anna", ["b"]);
   draft.week[1] = [{ ...draft.week[1][0], shared_with: null }];
@@ -1040,6 +1065,25 @@ const RECIPES = {
   const admin = p._body();
   assert.doesNotMatch(admin, /class="ro"/);
   assert.equal((admin.match(/data-act="delprofile"/g) ?? []).length, 3);
+}
+{
+  // Disabled profiles: left out of the Profilo select and of "Condiviso con"; a disabled selection moves to an active one.
+  const meals = { 0: [{ id: "m1", name: "Pranzo", time: "12:00", shared_with: [], options: [[{ alts: [{ food: "Riso", qty: 80, unit: "g", note: "" }] }]] }] };
+  const mk = (id, name, user_id, disabled = false) => ({ id, name, user_id, disabled, person: null, reminder: { enabled: false, minutes: 15, notify: null },
+    week: { 0: [], 1: [], 2: [], 3: [], 4: [], 5: [], 6: [], ...meals }, exceptions: {}, choices: { defaults: {}, dates: {} }, recipe_qty: {}, rev: 1 });
+  const p = new SharedDietPanel();
+  p._hass = { user: { id: "u1", is_admin: true }, states: {}, services: {} };
+  p._onData({ a: mk("a", "Anna", "u1", true), b: mk("b", "Bea", "u2"), c: mk("c", "Carlo", null), d: mk("d", "Dario", null, true) }, {});
+  assert.equal(p._profileId, "b"); // own profile disabled: first active one
+  p._wday = 0;
+  p._view = "week";
+  p._foldToggled.add("w0:m1");
+  const week = p._body();
+  const select = week.match(/<select data-ch="pick">[\s\S]*?<\/select>/)[0];
+  assert.match(select, /Bea[\s\S]*Carlo/);
+  assert.doesNotMatch(select, /Anna|Dario/);
+  assert.match(week, /data-pid="c"/);
+  assert.doesNotMatch(week, /data-pid="[ad]"/);
 }
 {
   // Lista: the todo entity's live items grouped by category in the user's order, checkbox or card view; ticking completes

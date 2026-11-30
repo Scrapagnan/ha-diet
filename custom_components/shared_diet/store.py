@@ -69,6 +69,25 @@ def _alts(profile: dict) -> Iterator[dict]:
                     yield from line["alts"]
 
 
+def _shares_with(meal: dict, profile_id: str) -> bool:
+    """Mirrors sharesWith in shared-diet-core.js: absent/None shares with everyone."""
+    listed = meal.get("shared_with")
+    return listed is None or profile_id in listed
+
+
+def _set_sharing(meal: dict, profile_id: str, on: bool, owner_id: str, profiles: dict) -> None:
+    """Makes `meal` (of profile owner_id) share or not with profile_id. Absent = everyone: excluding one turns it into
+    everyone else."""
+    listed = meal.get("shared_with")
+    if on:
+        if listed is not None and profile_id not in listed:
+            meal["shared_with"] = [*listed, profile_id]
+        return
+    if listed is None:
+        listed = [i for i in profiles if i != owner_id]
+    meal["shared_with"] = [i for i in listed if i != profile_id]
+
+
 class DietStore:
     # ponytail: revisione per profilo intero; granularità per pasto se i conflitti diventano frequenti.
     def __init__(self, hass: HomeAssistant) -> None:
@@ -187,10 +206,42 @@ class DietStore:
                 valid = self._alt_ids(rid)
                 recipe_qty[rid] = {aid: qty for aid, qty in overrides.items() if aid in valid}
         saved["recipe_qty"] = recipe_qty
+        self._mirror_sharing(current, saved)
         saved["rev"] += 1
         self._profiles[saved["id"]] = saved
         await self._async_commit()
         return copy.deepcopy(saved)
+
+    def _mirror_sharing(self, old: dict, new: dict) -> None:
+        """Sharing is mutual (meals group only when both sides list each other): when a saved meal starts or stops
+        sharing with another profile, that profile's same-name meals on the same day (or date) follow. A new or renamed
+        meal instead joins as "shared" only where both sides share: an exclusion on either side applies to both.
+        Other profiles' rev is bumped, so an open draft of them merges this change instead of overwriting it."""
+        pid = new["id"]
+        changed: set[str] = set()
+        for key in ("week", "exceptions"):
+            for ctx, meals in new[key].items():
+                before = {m["id"]: m for m in old[key].get(ctx, [])}
+                for meal in meals:
+                    prev = before.get(meal["id"])
+                    joined = prev is None or fold_name(prev["name"]) != fold_name(meal["name"])
+                    for other_id, other in self._profiles.items():
+                        if other_id == pid:
+                            continue
+                        on = _shares_with(meal, other_id)
+                        if not joined and on == _shares_with(prev, other_id):
+                            continue
+                        for theirs in other[key].get(ctx, []):
+                            if fold_name(theirs["name"]) != fold_name(meal["name"]) or _shares_with(theirs, pid) == on:
+                                continue
+                            if joined and on:  # they exclude us: so does the meal joining them
+                                _set_sharing(meal, other_id, False, pid, self._profiles)
+                                on = False
+                            else:
+                                _set_sharing(theirs, pid, on, other_id, self._profiles)
+                                changed.add(other_id)
+        for other_id in changed:
+            self._profiles[other_id]["rev"] += 1
 
     async def async_set_disabled(self, profile_id: str, disabled: bool) -> None:
         profile = self._profiles.get(profile_id)

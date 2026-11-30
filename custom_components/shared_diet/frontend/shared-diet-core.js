@@ -103,7 +103,8 @@ function itemsHtml(items, { withAlts = false, withNote = true } = {}) {
 
 // Meals of a date for every enabled profile, grouped by meal name (case/accents ignored), sorted by the group's earliest time.
 // Same-name meals share a group only through mutual sharing (each includes the other's profile), transitively.
-function mealGroups(profiles, recipes, s) {
+// pid: only the groups that include that profile (its meals, with whoever shares them both ways); absent = every group.
+function mealGroups(profiles, recipes, s, pid = null) {
   const byName = new Map();
   for (const p of Object.values(profiles).filter((p) => !p.disabled)) {
     for (const m of effectiveDay(p, s)) {
@@ -133,28 +134,29 @@ function mealGroups(profiles, recipes, s) {
       groups.push(g);
     }
   }
-  return groups.sort(byTime);
+  return groups.filter((g) => !pid || g.rows.some((x) => x.p.id === pid)).sort(byTime);
 }
 
 // Next meal: of the timed groups of date `s` (list = mealGroups(…, s)) and the first timed group of the day after
 // (marked tomorrow), the one nearest to `now`.
-function nextGroup(profiles, recipes, list, s, now) {
-  const first = mealGroups(profiles, recipes, addDays(s, 1)).find((g) => g.time);
+function nextGroup(profiles, recipes, list, s, now, pid = null) {
+  const first = mealGroups(profiles, recipes, addDays(s, 1), pid).find((g) => g.time);
   return nearestMeal([...list.filter((g) => g.time), ...(first ? [{ ...first, tomorrow: true }] : [])], now);
 }
 
 // The day Oggi shows at `d`: today, or tomorrow when tomorrow's first meal is nearer than any of today's
 // (from 00:00 its first meal is the nearest). A day without timed meals stays on today.
 // { day, now ("HH:MM", "00:00" for tomorrow), tomorrow, list (groups of day), next (nearest group or null) }.
-function todayPlan(profiles, recipes, d = new Date()) {
+// pid: as mealGroups.
+function todayPlan(profiles, recipes, d = new Date(), pid = null) {
   const day = iso(d);
   const now = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
-  const list = mealGroups(profiles, recipes, day);
-  const next = nextGroup(profiles, recipes, list, day, now);
+  const list = mealGroups(profiles, recipes, day, pid);
+  const next = nextGroup(profiles, recipes, list, day, now, pid);
   if (!(list.some((g) => g.time) && next?.tomorrow === true)) return { day, now, tomorrow: false, list, next };
   const tday = addDays(day, 1);
-  const tlist = mealGroups(profiles, recipes, tday);
-  return { day: tday, now: "00:00", tomorrow: true, list: tlist, next: nextGroup(profiles, recipes, tlist, tday, "00:00") };
+  const tlist = mealGroups(profiles, recipes, tday, pid);
+  return { day: tday, now: "00:00", tomorrow: true, list: tlist, next: nextGroup(profiles, recipes, tlist, tday, "00:00", pid) };
 }
 
 // Meal groups as cards: summed totals, then each person's portion. `next` is highlighted as "Prossimo".

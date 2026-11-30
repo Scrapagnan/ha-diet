@@ -484,8 +484,11 @@ class SharedDietPanel extends HTMLElement {
     this._profiles = profiles;
     this._recipes = recipes ?? {};
     this._categories = categories ?? [];
-    if (!profiles[this._profileId]) {
-      this._profileId = this._ownId() ?? Object.keys(profiles)[0] ?? null;
+    // A disabled profile is not offered in Settimana/Scelte: move off it too, unless it has unsaved edits (Profili).
+    if (!profiles[this._profileId] || (profiles[this._profileId].disabled && !this._dirty)) {
+      const active = this._activeIds();
+      const own = this._ownId();
+      this._profileId = (active.includes(own) ? own : active[0]) ?? null;
       this._draft = null;
       this._dirty = false;
     }
@@ -1329,7 +1332,7 @@ class SharedDietPanel extends HTMLElement {
 
   // Profile selector; in editor views also the Save button on the same (sticky) row, shown only with unsaved edits.
   _picker(withSave = false) {
-    const ids = Object.keys(this._profiles);
+    const ids = this._activeIds();
     if (!ids.length) return `<p class="muted">Nessun profilo.</p>`;
     const sel = `<label class="row">Profilo
       <select data-ch="pick">${ids.map((id) => `<option value="${esc(id)}"${id === this._profileId ? " selected" : ""}>${esc(this._profiles[id].name)}</option>`).join("")}</select>
@@ -1351,12 +1354,19 @@ class SharedDietPanel extends HTMLElement {
     return `<datalist id="units">${units.map((u) => `<option value="${esc(u)}">`).join("")}</datalist>`;
   }
 
+  // Oggi: only the current user's meals and the same-name meals shared both ways with them. Every meal when the user
+  // has no profile or it is disabled (a disabled profile has no meals of its own in Oggi).
+  _todayId() {
+    const id = this._ownId();
+    return this._profiles[id]?.disabled ? null : id;
+  }
+
   _groups(s) {
-    return mealGroups(this._profiles, this._recipes, s);
+    return mealGroups(this._profiles, this._recipes, s, this._todayId());
   }
 
   _next(list, s, now) {
-    return nextGroup(this._profiles, this._recipes, list, s, now);
+    return nextGroup(this._profiles, this._recipes, list, s, now, this._todayId());
   }
 
   // Meal groups of a date; `list` and `next` default to the groups of `s` and their nearest to `now`.
@@ -1366,7 +1376,7 @@ class SharedDietPanel extends HTMLElement {
 
   _vToday() {
     if (!Object.keys(this._profiles).length) return this._picker();
-    const { day, now, tomorrow, list, next } = todayPlan(this._profiles, this._recipes);
+    const { day, now, tomorrow, list, next } = todayPlan(this._profiles, this._recipes, new Date(), this._todayId());
     return `<h2>${tomorrow ? "Domani · " : ""}${esc(fmtDay(day, { weekday: "long", day: "numeric", month: "long" }))}</h2>
       <button data-act="alts">${this._showAlts ? "Nascondi alternative" : "Vedi alternative"}</button>
       ${this._today(day, now, this._showAlts, list, next)}`;
@@ -1645,7 +1655,7 @@ class SharedDietPanel extends HTMLElement {
         <p class="muted summary">${foods.length ? esc(foods.join(" · ")) : "Nessun alimento"}</p></section>`;
     }
     // Condiviso con: "Tutti" = absent shared_with; unticked, one box per other profile ([] when none is ticked).
-    const others = Object.values(this._profiles).filter((p) => p.id !== this._draft.id);
+    const others = Object.values(this._profiles).filter((p) => p.id !== this._draft.id && !p.disabled);
     const all = !Array.isArray(m.shared_with);
     const box = (pid, label, on) => `<label class="check"><input type="checkbox" data-ch="share" ${at} data-pid="${esc(pid)}"${
       on ? " checked" : ""}> ${esc(label)}</label>`;
