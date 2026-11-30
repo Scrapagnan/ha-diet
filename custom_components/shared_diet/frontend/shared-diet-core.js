@@ -103,7 +103,7 @@ function itemsHtml(items, { withAlts = false, withNote = true } = {}) {
 
 // Meals of a date for every enabled profile, grouped by meal name (case/accents ignored), sorted by the group's earliest time.
 // Same-name meals share a group only through mutual sharing (each includes the other's profile), transitively.
-// pid: only the groups that include that profile (its meals, with whoever shares them); absent = every group.
+// pid: only the groups that include that profile (its meals, with whoever shares them both ways); absent = every group.
 function mealGroups(profiles, recipes, s, pid = null) {
   const byName = new Map();
   for (const p of Object.values(profiles).filter((p) => !p.disabled)) {

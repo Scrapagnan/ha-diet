@@ -1351,13 +1351,19 @@ class SharedDietPanel extends HTMLElement {
     return `<datalist id="units">${units.map((u) => `<option value="${esc(u)}">`).join("")}</datalist>`;
   }
 
-  // Oggi: only the current user's meals and those shared with them (every meal when the user has no profile).
+  // Oggi: only the current user's meals and the same-name meals shared both ways with them. Every meal when the user
+  // has no profile or it is disabled (a disabled profile has no meals of its own in Oggi).
+  _todayId() {
+    const id = this._ownId();
+    return this._profiles[id]?.disabled ? null : id;
+  }
+
   _groups(s) {
-    return mealGroups(this._profiles, this._recipes, s, this._ownId());
+    return mealGroups(this._profiles, this._recipes, s, this._todayId());
   }
 
   _next(list, s, now) {
-    return nextGroup(this._profiles, this._recipes, list, s, now, this._ownId());
+    return nextGroup(this._profiles, this._recipes, list, s, now, this._todayId());
   }
 
   // Meal groups of a date; `list` and `next` default to the groups of `s` and their nearest to `now`.
@@ -1367,7 +1373,7 @@ class SharedDietPanel extends HTMLElement {
 
   _vToday() {
     if (!Object.keys(this._profiles).length) return this._picker();
-    const { day, now, tomorrow, list, next } = todayPlan(this._profiles, this._recipes, new Date(), this._ownId());
+    const { day, now, tomorrow, list, next } = todayPlan(this._profiles, this._recipes, new Date(), this._todayId());
     return `<h2>${tomorrow ? "Domani · " : ""}${esc(fmtDay(day, { weekday: "long", day: "numeric", month: "long" }))}</h2>
       <button data-act="alts">${this._showAlts ? "Nascondi alternative" : "Vedi alternative"}</button>
       ${this._today(day, now, this._showAlts, list, next)}`;

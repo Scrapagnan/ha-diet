@@ -16,9 +16,9 @@ const ctx = {
   crypto: globalThis.crypto, // uid() in the panel
   CustomEvent: class { constructor(type, init) { this.type = type; Object.assign(this, init); } },
 };
-const { expandItem, fmtItem, resolveMeal, cleanProfile, cleanRecipe, setRecipeQty, matchRecipes, cadenceRange, sumItems, nearestMeal, SharedDietPanel, todoAddHtml } = loadPanel(ctx, [
+const { expandItem, fmtItem, resolveMeal, cleanProfile, cleanRecipe, setRecipeQty, matchRecipes, cadenceRange, sumItems, nearestMeal, SharedDietPanel, todoAddHtml, todayPlan } = loadPanel(ctx, [
   "expandItem", "fmtItem", "resolveMeal", "cleanProfile", "cleanRecipe", "setRecipeQty", "matchRecipes", "cadenceRange", "sumItems",
-  "nearestMeal", "SharedDietPanel", "todoAddHtml",
+  "nearestMeal", "SharedDietPanel", "todoAddHtml", "todayPlan",
 ]);
 // Recipe draft cleaning: trims, drops alternatives without food and ingredients left without any, keeps ids and rev, rejects negative quantities.
 {
@@ -983,7 +983,24 @@ const RECIPES = {
   assert.deepEqual(groups({ ...anna, week: Object.fromEntries([0, 1, 2, 3, 4, 5, 6].map((d) => [d, []])) }, mk("b", "Bruno")), []);
   p._hass = { user: { id: "nobody" } };
   assert.deepEqual(groups(anna, mk("b", "Bruno", ["a"]), mk("c", "Carla", [])), ["Anna+Bruno", "Carla"]);
+  // Own profile disabled: everyone's meals (the disabled profile itself has none in Oggi).
+  p._hass = { user: { id: "u1" } };
+  assert.deepEqual(groups({ ...anna, disabled: true }, mk("b", "Bruno", ["a"]), mk("c", "Carla", [])), ["Bruno", "Carla"]);
   p._hass = undefined;
+  // Next meal and the switch to tomorrow follow the filter. At 23:00 Carla's unshared 07:00 tomorrow is the nearest
+  // overall (Oggi would turn to tomorrow); for Anna it is her own 13:00 today, so Oggi stays on today.
+  const carla = mk("c", "Carla", []);
+  for (const d in carla.week) carla.week[d] = [{ ...carla.week[d][0], id: "mc", name: "Colazione", time: "07:00" }];
+  const profs = { a: anna, b: mk("b", "Bruno", ["a"]), c: carla };
+  const late = new Date(2026, 10, 12, 23, 0);
+  const mine = todayPlan(profs, {}, late, "a");
+  assert.equal(mine.tomorrow, false);
+  assert.equal(mine.next.name, "Pranzo");
+  assert.equal(mine.next.tomorrow, undefined);
+  assert.deepEqual(plain(mine.list.map((g) => g.rows.map((r) => r.p.name).join("+"))), ["Anna+Bruno"]);
+  const all = todayPlan(profs, {}, late);
+  assert.equal(all.tomorrow, true);
+  assert.equal(all.next.name, "Colazione");
   // cleanProfile keeps a list, drops null/absent.
   const draft = mk("a", "Anna", ["b"]);
   draft.week[1] = [{ ...draft.week[1][0], shared_with: null }];
