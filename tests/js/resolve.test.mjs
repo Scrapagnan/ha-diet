@@ -1067,6 +1067,25 @@ const RECIPES = {
   assert.equal((admin.match(/data-act="delprofile"/g) ?? []).length, 3);
 }
 {
+  // Disabled profiles: left out of the Profilo select and of "Condiviso con"; a disabled selection moves to an active one.
+  const meals = { 0: [{ id: "m1", name: "Pranzo", time: "12:00", shared_with: [], options: [[{ alts: [{ food: "Riso", qty: 80, unit: "g", note: "" }] }]] }] };
+  const mk = (id, name, user_id, disabled = false) => ({ id, name, user_id, disabled, person: null, reminder: { enabled: false, minutes: 15, notify: null },
+    week: { 0: [], 1: [], 2: [], 3: [], 4: [], 5: [], 6: [], ...meals }, exceptions: {}, choices: { defaults: {}, dates: {} }, recipe_qty: {}, rev: 1 });
+  const p = new SharedDietPanel();
+  p._hass = { user: { id: "u1", is_admin: true }, states: {}, services: {} };
+  p._onData({ a: mk("a", "Anna", "u1", true), b: mk("b", "Bea", "u2"), c: mk("c", "Carlo", null), d: mk("d", "Dario", null, true) }, {});
+  assert.equal(p._profileId, "b"); // own profile disabled: first active one
+  p._wday = 0;
+  p._view = "week";
+  p._foldToggled.add("w0:m1");
+  const week = p._body();
+  const select = week.match(/<select data-ch="pick">[\s\S]*?<\/select>/)[0];
+  assert.match(select, /Bea[\s\S]*Carlo/);
+  assert.doesNotMatch(select, /Anna|Dario/);
+  assert.match(week, /data-pid="c"/);
+  assert.doesNotMatch(week, /data-pid="[ad]"/);
+}
+{
   // Lista: the todo entity's live items grouped by category in the user's order, checkbox or card view; ticking completes
   // the item in the todo entity; ticked items go under Completati.
   const p = new SharedDietPanel();
