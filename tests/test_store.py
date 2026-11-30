@@ -83,6 +83,48 @@ async def test_delete_profile_removes_it_from_shared_with(hass):
     assert after["rev"] == kept["rev"]  # no rev bump: open drafts keep saving without a conflict
 
 
+async def test_sharing_change_is_mirrored_on_the_other_profile(hass):
+    s = DietStore(hass)
+    await s.async_load()
+    a = await s.async_create_profile("A")
+    b = await s.async_create_profile("B")
+    c = await s.async_create_profile("C")
+    meal = lambda mid, name, shared=None: {"id": mid, "name": name, "time": None, "options": [], "shared_with": shared}
+    a["week"]["0"] = [meal("a1", "Pranzo")]
+    a = await s.async_save_profile(a)
+    b["week"]["0"] = [meal("b1", "pranzo "), meal("b2", "Cena")]
+    b["week"]["1"] = [meal("b3", "Pranzo")]
+    b = await s.async_save_profile(b)
+
+    a["week"]["0"][0]["shared_with"] = [c["id"]]  # A stops sharing Monday's Pranzo with B
+    a = await s.async_save_profile(a)
+    after = s.profiles[b["id"]]
+    assert after["week"]["0"][0]["shared_with"] == [c["id"]]  # "everyone" becomes everyone but A
+    assert after["week"]["0"][1]["shared_with"] is None  # other meal untouched
+    assert after["week"]["1"][0]["shared_with"] is None  # other day untouched
+    assert after["rev"] == b["rev"] + 1  # an open draft of B merges instead of overwriting
+
+    a["week"]["0"][0]["shared_with"] = None  # back to everyone: B lists A again
+    a = await s.async_save_profile(a)
+    assert a["id"] in s.profiles[b["id"]]["week"]["0"][0]["shared_with"]
+
+    rev = s.profiles[b["id"]]["rev"]
+    a["name"] = "A2"  # no sharing change: B untouched
+    a = await s.async_save_profile(a)
+    assert s.profiles[b["id"]]["rev"] == rev
+
+    a["week"]["0"][0]["shared_with"] = []  # A shares with nobody; then C adds a Pranzo: it must exclude A too
+    a = await s.async_save_profile(a)
+    c["week"]["0"] = [meal("c1", "Pranzo")]
+    c = await s.async_save_profile(c)
+    assert c["week"]["0"][0]["shared_with"] == [b["id"]]
+    assert s.profiles[a["id"]]["week"]["0"][0]["shared_with"] == []
+
+    c["week"]["0"].append(meal("c2", "Cena", []))  # a new meal excluding B: B's Cena excludes C
+    await s.async_save_profile(c)
+    assert s.profiles[b["id"]]["week"]["0"][1]["shared_with"] == [a["id"]]
+
+
 async def test_raising_listener_does_not_block_others_or_fail_save(hass):
     s = DietStore(hass)
     await s.async_load()
