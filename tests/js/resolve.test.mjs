@@ -976,6 +976,14 @@ const RECIPES = {
   assert.deepEqual(groups(mk("a", "Anna", ["gone"]), mk("b", "Bruno")), ["Anna", "Bruno"]);
   // Same name and time: separate cards ordered by profile name.
   assert.deepEqual(groups(mk("z", "Zoe", []), mk("a", "Anna", [])), ["Anna", "Zoe"]);
+  // Oggi shows only the current user's meals and those shared with them; no own profile = everything.
+  const anna = { ...mk("a", "Anna", ["b"]), user_id: "u1" };
+  p._hass = { user: { id: "u1" } };
+  assert.deepEqual(groups(anna, mk("b", "Bruno", ["a"]), mk("c", "Carla", [])), ["Anna+Bruno"]);
+  assert.deepEqual(groups({ ...anna, week: Object.fromEntries([0, 1, 2, 3, 4, 5, 6].map((d) => [d, []])) }, mk("b", "Bruno")), []);
+  p._hass = { user: { id: "nobody" } };
+  assert.deepEqual(groups(anna, mk("b", "Bruno", ["a"]), mk("c", "Carla", [])), ["Anna+Bruno", "Carla"]);
+  p._hass = undefined;
   // cleanProfile keeps a list, drops null/absent.
   const draft = mk("a", "Anna", ["b"]);
   draft.week[1] = [{ ...draft.week[1][0], shared_with: null }];
