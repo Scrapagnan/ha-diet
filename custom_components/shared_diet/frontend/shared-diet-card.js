@@ -103,7 +103,7 @@ class SharedDietCardEditor extends HTMLElement {
       ${radio("next", "Prossimo pasto")}${radio("today", "Pasti di oggi")}${radio("list", "Lista della spesa")}
     </fieldset>
     ${view === "list" ? `<div class="muted">La lista di famiglia, nell'ordine dei reparti di chi la guarda.</div>` : `<fieldset><legend>Profili</legend>
-      <div class="muted">Nessuno selezionato: tutti i profili.</div>
+      <div class="muted">Nessuno selezionato: i pasti di chi guarda (tutti, se non ha un profilo).</div>
       ${this._profiles || picked.length ? profiles : `<div class="muted">Caricamento…</div>`}
     </fieldset>`}`;
   }
@@ -260,7 +260,11 @@ class SharedDietCard extends HTMLElement {
     const ids = this._config.profiles;
     const profiles = Object.fromEntries(Object.entries(this._data.profiles).filter(([id]) => !ids || ids.includes(id)));
     const recipes = this._data.recipes ?? {};
-    const { day, tomorrow, list, next } = todayPlan(profiles, recipes);
+    // No `profiles`: as the panel's Oggi, the viewer's own meals (with those shared both ways); everyone's when the
+    // viewer has no profile or it is disabled.
+    const uid = this._hass?.user?.id;
+    const own = ids || !uid ? null : Object.keys(profiles).find((id) => profiles[id].user_id === uid && !profiles[id].disabled);
+    const { day, tomorrow, list, next } = todayPlan(profiles, recipes, new Date(), own ?? null);
     if (this._config.view === "next") {
       if (!next) return `<p class="muted">Nessun pasto</p>`;
       return `<h2>${tomorrow || next.tomorrow ? "Domani" : "Prossimo pasto"}</h2>${groupsHtml([next], next, recipes)}`;

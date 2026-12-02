@@ -108,4 +108,25 @@ await tick();
 assert.equal(unsubbed, 1);
 assert.doesNotMatch(card.shadowRoot.html, /listbody/);
 clearTimeout(card._msgTimer);
+
+// next/today without `profiles`: the viewer's own meals; everyone's without a user or with `profiles` set.
+const meal = (name, time) => ({ id: name, name, time, options: [[{ alts: [{ food: name, qty: 1, unit: "pz", note: "" }] }]] });
+const prof = (id, name, user_id, m) => ({
+  id, name, user_id, week: Object.fromEntries([0, 1, 2, 3, 4, 5, 6].map((d) => [d, [{ ...m, shared_with: [id] }]])),
+  exceptions: {}, choices: { defaults: {}, dates: {} },
+});
+dietPush({
+  profiles: { p1: prof("p1", "Luca", "u1", meal("Cena", "20:00")), p2: prof("p2", "Ari", "u2", meal("Merenda", "20:00")) },
+  recipes: {}, categories: [],
+});
+const meals = new SharedDietCard();
+meals.setConfig({ view: "today" });
+meals.hass = { ...hass, user: { id: "u1" } };
+assert.match(meals.shadowRoot.html, /Luca/);
+assert.doesNotMatch(meals.shadowRoot.html, /Ari/);
+meals.setConfig({ view: "today", profiles: ["p1", "p2"] });
+assert.match(meals.shadowRoot.html, /Ari/);
+meals.hass = { ...hass, user: { id: "u9" } }; // no profile: everyone
+meals.setConfig({ view: "today" });
+assert.match(meals.shadowRoot.html, /Ari/);
 console.log("card ok");

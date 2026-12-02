@@ -98,7 +98,7 @@ La card è disponibile in **Aggiungi card** (cerca "Dieta") subito dopo installa
 ```yaml
 type: custom:shared-diet-card
 view: next        # next (prossimo pasto, predefinito), today (tutti i pasti di oggi) oppure list (lista della spesa)
-profiles: [id1]   # facoltativo, solo next/today: solo questi profili (id in profile_id dei sensori); predefinito tutti
+profiles: [id1]   # facoltativo, solo next/today: solo questi profili (id in profile_id dei sensori); predefinito i pasti di chi guarda, come in **Oggi** (tutti se non ha un profilo o è disabilitato)
 ```
 
 - `next`: il prossimo pasto con orario, il totale (se più persone condividono un alimento) e la porzione di ognuno.
