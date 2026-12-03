@@ -12,17 +12,21 @@ const rows = [
   { text: "Sale (q.b.)", food: "Sale", qty: null, unit: "" },
 ];
 
+// Edits are keyed by food and unit (rowKey), sent by the row's current text.
 assert.deepEqual(run([]), {});
-assert.deepEqual(run([["Pasta - 80 g", "250.5"], ["Pollo - 300 g", "300"]]), { "Pasta - 80 g": 250.5 }); // unchanged: not sent
-assert.deepEqual(run([["Pasta - 80 g", " "]]), {}); // empty: computed quantity
-assert.deepEqual(run([["Sale (q.b.)", "5"]]), {}); // no quantity: not editable
-assert.deepEqual(run([["Pasta - 80 g", "0"]], ["Pasta - 80 g"]), {}); // skipped rows are not checked
-assert.throws(() => run([["Pasta - 80 g", "0"]]), /Pasta/);
-assert.throws(() => run([["Pasta - 80 g", "-1"]]), /Pasta/);
-assert.throws(() => run([["Pasta - 80 g", "abc"]]), /Pasta/);
-assert.throws(() => run([["Pasta - 80 g", "?"]]), /Pasta/); // unparsable input (badInput)
-assert.throws(() => run([["Pasta - 80 g", "100001"]]), /Pasta/);
-assert.deepEqual(run([["Pasta - 80 g", "100000"]]), { "Pasta - 80 g": 100000 });
+assert.deepEqual(run([["pasta|g", "250.5"], ["pollo|g", "300"]]), { "Pasta - 80 g": 250.5 }); // unchanged: not sent
+assert.deepEqual(run([["pasta|g", " "]]), {}); // empty: computed quantity
+assert.deepEqual(run([["sale|", "5"]]), {}); // no quantity: not editable
+assert.deepEqual(run([["pasta|g", "0"]], ["pasta|g"]), {}); // skipped rows are not checked
+assert.throws(() => run([["pasta|g", "0"]]), /Pasta/);
+assert.throws(() => run([["pasta|g", "-1"]]), /Pasta/);
+assert.throws(() => run([["pasta|g", "abc"]]), /Pasta/);
+assert.throws(() => run([["pasta|g", "?"]]), /Pasta/); // unparsable input (badInput)
+assert.throws(() => run([["pasta|g", "100001"]]), /Pasta/);
+assert.deepEqual(run([["pasta|g", "100000"]]), { "Pasta - 80 g": 100000 });
+// A diet change recomputes the row (new text): the user's quantity still applies to it.
+assert.deepEqual(JSON.parse(JSON.stringify(shopQty([{ text: "Avocado - 140 g", food: "Avocado", qty: 140, unit: "g" }],
+  new Map([["avocado|g", "40"]]), new Set()))), { "Avocado - 140 g": 40 });
 console.log("shopqty ok");
 
 const split = (s) => { const m = splitQty(s); return m ? [m[1], m[2]] : null; };

@@ -55,6 +55,10 @@ input, select { padding: 6px 8px; min-width: 0; max-width: 100%; border: 1px sol
   border-radius: 12px; padding: 12px; margin: 10px 0; }
 .card.next { border: 2px solid var(--primary-color, #03a9f4); }
 /* Title + action on one line; on narrow screens the title wraps, the button never does. */
+.row.end { justify-content: flex-end; margin-bottom: 0; }
+dialog { border: 0; border-radius: 12px; padding: 16px 20px; max-width: min(420px, calc(100vw - 32px));
+  background: var(--card-background-color, #fff); color: var(--primary-text-color, #212121); }
+dialog::backdrop { background: rgba(0, 0, 0, 0.45); }
 .page-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 .page-head h2 { flex: 1 1 auto; min-width: 0; }
 .page-head button { flex: 0 0 auto; white-space: nowrap; }
@@ -153,13 +157,17 @@ const uid = () =>
 // Text fields a push must not re-render under the user's typing (see _onData and focusout).
 const TYPING = '[data-ch="catname"], #newcat, #newitem, #newqty';
 
+// A Spesa row's identity for the user's edits (quantity, unticked): food and unit, not the text, which carries the
+// computed quantity and so changes whenever a diet does. An edit must survive that reload.
+const rowKey = (r) => `${r.food.toLowerCase()}|${r.unit}`;
+
 // Edited quantities to send with "Aggiungi alla lista": {row text: qty} for selected rows with a quantity whose field
 // was changed. An empty field keeps the computed quantity; anything else must be a number > 0.
 function shopQty(rows, edits, skip) {
   const out = {};
   for (const r of rows ?? []) {
-    const raw = edits.get(r.text);
-    if (r.qty === null || skip.has(r.text) || raw === undefined || String(raw).trim() === "") continue;
+    const raw = edits.get(rowKey(r));
+    if (r.qty === null || skip.has(rowKey(r)) || raw === undefined || String(raw).trim() === "") continue;
     const n = Number(raw);
     if (!Number.isFinite(n) || n <= 0 || n > MAX_SHOP_QTY) throw new Error(`Quantità non valida per ${r.food}`);
     if (n !== r.qty) out[r.text] = n;
@@ -354,9 +362,6 @@ class SharedDietPanel extends HTMLElement {
         this._shop.stale = false;
         this._render();
       }
-      // Same for a Spesa quantity field: the preview reload skipped while typing runs once focus leaves it for nothing
-      // clickable. ponytail: towards another field or control it waits for the next reload (tab switch, push, change).
-      if (this._shop.reload && !e.relatedTarget && e.target.matches?.('[data-ch="sqty"]')) this._loadShop();
     });
   }
 
@@ -510,10 +515,8 @@ class SharedDietPanel extends HTMLElement {
       this._shop.stale = true; // rendered when the field is left (focusout) or by the next action (_run)
       return;
     }
-    if (this._view === "shop" && this.shadowRoot.activeElement?.matches?.('[data-ch="sqty"]')) {
-      this._shop.reload = true; // a reload re-renders the rows: never under the user's typing (see focusout)
-      return;
-    }
+    // A Spesa preview on screen is never redrawn under the user: a dialog asks for the reload if the rows changed.
+    if (this._view === "shop" && this._shop.preview && !this._shop.failed) return this._checkShop();
     if (this._view === "shop") this._loadShop();
     if (this._view === "list") this._todoList.watch?.categorize(true); // categories or overrides may have changed
     this._render();
@@ -837,17 +840,15 @@ class SharedDietPanel extends HTMLElement {
   async _loadShop() {
     if (!this._profiles) return; // _onData loads it once the data arrives
     const seq = ++this._shop.seq;
-    this._shop.reload = false;
-    const msg = this._shopMsg();
+    this._shop.pending = false;
     this._shop.preview = null;
     this._shop.failed = false;
     if (this._view === "shop") this._render();
-    const wanted = msg.profile_ids?.length !== 0 && this._activeIds().length;
     let items = [], order = null, failed = null;
     try {
       // The user's category order comes along: it groups the preview and lists the categories.
       [items, order] = await Promise.all([
-        wanted ? this._hass.callWS(msg).then((r) => r.items) : [],
+        this._shopItems(),
         this._hass.callWS({ type: "shared_diet/get_category_order" }).then((r) => r.order),
       ]);
     } catch (err) {
@@ -858,20 +859,59 @@ class SharedDietPanel extends HTMLElement {
     if (order) this._shop.order = order;
     this._shop.preview = failed ? [] : items;
     this._shop.failed = !!failed;
+    this._shop.sig = this._shopSig(items);
     if (this._view === "shop") this._render();
+  }
+
+  _shopItems() {
+    const msg = this._shopMsg();
+    const wanted = msg.profile_ids?.length !== 0 && this._activeIds().length;
+    return wanted ? this._hass.callWS(msg).then((r) => r.items) : Promise.resolve([]);
+  }
+
+  // What the Spesa tab shows from server data: the rows, the profiles offered, the categories.
+  _shopSig(items) {
+    return JSON.stringify([items, this._activeIds().map((id) => [id, this._profiles[id].name]), this._categories]);
+  }
+
+  // A push while a preview is on screen: recomputed in the background, nothing redrawn. If what the tab shows changed,
+  // a modal dialog asks for the reload; "Aggiungi alla lista" stays blocked until then (the server would add rows
+  // the user has not seen). Edits survive the reload (rowKey).
+  async _checkShop() {
+    const seq = ++this._shop.seq;
+    let items = null;
+    try {
+      items = await this._shopItems();
+    } catch { /* unknown: ask for the reload, which reports the error */ }
+    if (seq !== this._shop.seq || this._view !== "shop") return;
+    if (items && this._shopSig(items) === this._shop.sig) return;
+    this._shop.pending = true;
+    this._showReload();
+  }
+
+  _showReload() {
+    if (!this.shadowRoot.getElementById("reload")) {
+      this.shadowRoot.querySelector(".app")?.insertAdjacentHTML("beforeend", `<dialog id="reload" aria-labelledby="reload-t">
+        <p id="reload-t">La spesa è cambiata: qualcuno ha modificato la sua dieta. Ricarica la pagina per vedere le modifiche.</p>
+        <div class="row end"><button class="primary" data-act="shopreload">Ricarica ora</button></div></dialog>`);
+      this.shadowRoot.getElementById("reload")?.addEventListener("cancel", (e) => e.preventDefault()); // Esc: still stale
+    }
+    const dlg = this.shadowRoot.getElementById("reload");
+    if (dlg && !dlg.open) dlg.showModal();
   }
 
   // Master switch: true/false/mixed over the previewed rows.
   _shopAll() {
     const rows = this._shop.preview ?? [];
-    const off = rows.filter((r) => this._shop.skip.has(r.text)).length;
+    const off = rows.filter((r) => this._shop.skip.has(rowKey(r))).length;
     return !rows.length || off === rows.length ? "false" : off ? "mixed" : "true";
   }
 
   // Adds the selected rows to the family list, then shows it (Lista tab).
   _runShop() {
     if (!this._shop.preview || this._shop.failed) return;
-    const exclude = (this._shop.preview ?? []).map((r) => r.text).filter((t) => this._shop.skip.has(t));
+    if (this._shop.pending) return this._showReload();
+    const exclude = this._shop.preview.filter((r) => this._shop.skip.has(rowKey(r))).map((r) => r.text);
     if (this._shopAll() === "false") return this._flash("Nessun alimento selezionato");
     let qty;
     try {
@@ -982,12 +1022,15 @@ class SharedDietPanel extends HTMLElement {
     return this._run(() => this._hass.callWS({ type: "shared_diet/delete_category", category_id: id }), "Categoria eliminata");
   }
 
-  // Valid for every profile and every user: the push that follows reloads the preview.
+  // Valid for every profile and every user. The user's own change: reloaded here, no dialog for the push it causes.
   // "" = automatic: the override goes and the food follows its name again.
   _setFoodCategory(i, id) {
     const row = this._shop.preview?.[i];
     if (!row || id === this._manualCat(row)) return;
-    return this._run(() => this._hass.callWS({ type: "shared_diet/set_food_category", food: row.food, category_id: id || null }));
+    return this._run(async () => {
+      await this._hass.callWS({ type: "shared_diet/set_food_category", food: row.food, category_id: id || null });
+      this._loadShop();
+    });
   }
 
   // The row's hand-picked category, "" when it is automatic (the server folds names, so it tells).
@@ -1087,9 +1130,10 @@ class SharedDietPanel extends HTMLElement {
         draft.ingredients.splice(Number(d.i), 1);
         return this._render();
       case "shop": return this._runShop();
+      case "shopreload": return this._loadShop();
       case "shopall": {
         const on = this._shopAll() !== "true";
-        this._shop.skip = on ? new Set() : new Set(this._shop.preview.map((r) => r.text));
+        this._shop.skip = on ? new Set() : new Set(this._shop.preview.map(rowKey));
         return this._render();
       }
       case "alts": this._showAlts = !this._showAlts; return this._render();
@@ -1212,9 +1256,9 @@ class SharedDietPanel extends HTMLElement {
       case "litem": return this._toggleItem(d.uid);
       case "scat": return this._setFoodCategory(Number(d.i), el.value);
       case "sqty": {
-        // Kept as typed (by row text, like skip) so a re-render shows it; checked when adding. No re-render while typing.
+        // Kept as typed (by rowKey, like skip) so a re-render shows it; checked when adding. No re-render while typing.
         const r = this._shop.preview?.[Number(d.i)];
-        if (r) this._shop.qty.set(r.text, el.validity?.badInput ? "?" : el.value); // unparsable: an error on add, not ""
+        if (r) this._shop.qty.set(rowKey(r), el.validity?.badInput ? "?" : el.value); // unparsable: an error on add, not ""
         return;
       }
       case "catname": return this._renameCategory(d.cid, el);
@@ -1224,8 +1268,9 @@ class SharedDietPanel extends HTMLElement {
         return this._loadShop();
       case "sitem": {
         // Updated in place: a full render would move focus away from the switch.
-        const t = this._shop.preview?.[Number(d.i)]?.text;
-        if (t === undefined) return;
+        const r = this._shop.preview?.[Number(d.i)];
+        if (!r) return;
+        const t = rowKey(r);
         if (el.checked) this._shop.skip.delete(t);
         else this._shop.skip.add(t);
         const state = this._shopAll();
@@ -1318,6 +1363,7 @@ class SharedDietPanel extends HTMLElement {
       this._focus = null;
       if (el) { el.focus({ preventScroll: true }); el.scrollIntoView({ block: "center" }); }
     }
+    if (this._shop.pending && this._view === "shop") this._showReload(); // the render dropped the dialog
   }
 
   _body() {
@@ -1464,11 +1510,11 @@ class SharedDietPanel extends HTMLElement {
       // One card per food: a tap on the card (not on its fields) ticks its checkbox (data-act="scard"); "off" = unticked.
       return group.length ? `<h3>${esc(names[cid])}</h3><div class="scards">${group.map(([r, i]) => {
         const name = r.qty === null ? r.text : r.food;
-        const off = this._shop.skip.has(r.text);
+        const off = this._shop.skip.has(rowKey(r));
         return `<div class="scard${off ? " off" : ""}" data-act="scard"><input type="checkbox" class="spick" data-ch="sitem" data-i="${i}"${
           off ? "" : " checked"} aria-label="${esc(name)}"><span class="sname">${esc(name)}</span>
           ${r.qty === null ? "" : `<span class="sqty"><input type="number" min="0" max="${MAX_SHOP_QTY}" step="any" inputmode="decimal" data-ch="sqty" data-i="${i}"
-            value="${esc(this._shop.qty.get(r.text) ?? r.qty)}" aria-label="Quantità di ${esc(r.food)}"><span class="unit">${esc(r.unit)}</span></span>`}
+            value="${esc(this._shop.qty.get(rowKey(r)) ?? r.qty)}" aria-label="Quantità di ${esc(r.food)}"><span class="unit">${esc(r.unit)}</span></span>`}
           <select data-ch="scat" data-i="${i}" aria-label="Categoria di ${esc(r.food)}">${catOpts(this._manualCat(r))}</select></div>`;
       }).join("")}</div>` : "";
     }).join("");

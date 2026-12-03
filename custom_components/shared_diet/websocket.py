@@ -394,7 +394,7 @@ async def ws_shopping(hass: HomeAssistant, connection: websocket_api.ActiveConne
             if row["qty"] is not None and row["text"] in edited:
                 row["qty"] = edited[row["text"]]
                 row["text"] = shopping_text(row["food"], row["qty"], row["unit"])
-        await store.async_add_shopping([row["text"] for row in items])
+        await store.async_add_shopping([row["text"] for row in items], replace=True)
     connection.send_result(msg["id"], {"items": items})
 
 

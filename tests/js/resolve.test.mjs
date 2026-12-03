@@ -577,12 +577,12 @@ const RECIPES = {
   assert.doesNotMatch(p._body(), /Dal .* al /);
   assert.match(p._body(), /Caricamento/);
   p._categories = [{ id: "pasta_cereali", name: "Pasta e riso" }, { id: "condimenti", name: "Condimenti" }, { id: "altro", name: "Altro" }];
-  p._shop.preview = [{ text: "Olio - 10 ml", food: "Olio", category: "condimenti" }, { text: "Pasta - 80 g", food: "Pasta", category: "pasta_cereali" }];
+  p._shop.preview = [{ text: "Olio - 10 ml", food: "Olio", category: "condimenti" }, { text: "Pasta - 80 g", food: "Pasta", unit: "g", category: "pasta_cereali" }];
   let html2 = p._body();
   assert.match(html2, /class="page-head"><h2>Lista della spesa<\/h2>\s*<button class="primary" data-act="shop">/);
   assert.match(html2, /aria-checked="true" data-act="shopall"/);
   assert.match(html2, /data-ch="sitem" data-i="1" checked/);
-  p._shop.skip.add("Pasta - 80 g");
+  p._shop.skip.add("pasta|g"); // rowKey: food and unit
   html2 = p._body();
   assert.match(html2, /aria-checked="mixed" data-act="shopall"/);
   assert.match(html2, /data-ch="sitem" data-i="1" aria-label="Pasta">/);
@@ -606,7 +606,7 @@ const RECIPES = {
   const OLIO = { text: "Olio - 10 ml", food: "Olio", category: "condimenti" };
   p._hass.callWS = async (m) => { sent.push(m); return { items: [OLIO] }; };
   p._hass.connection = { subscribeMessage: async () => () => {} };
-  p._shop.skip = new Set(["Pasta - 80 g"]);
+  p._shop.skip = new Set(["pasta|g"]);
   p.dispatchEvent = () => {};
   p._flash = (m) => { throw new Error(m); };
   await p._runShop();
@@ -621,6 +621,25 @@ const RECIPES = {
   assert.equal("add" in sent[0], false);
   assert.deepEqual(plain(p._shop.preview), [OLIO]);
   assert.equal(sent[1].type, "shared_diet/get_category_order"); // loaded with every preview
+
+  // A push while the preview is on screen: recomputed in the background, never redrawn. Same rows: nothing happens.
+  // Changed rows: a dialog asks for the reload and "Aggiungi alla lista" sends nothing until then.
+  let dialogs = 0;
+  p._showReload = () => dialogs++;
+  sent.length = 0;
+  await p._checkShop();
+  assert.equal(p._shop.pending, false);
+  assert.equal(dialogs, 0);
+  p._hass.callWS = async (m) => { sent.push(m); return { items: [{ ...OLIO, text: "Olio - 20 ml" }] }; };
+  await p._checkShop();
+  assert.equal(p._shop.pending, true);
+  assert.equal(dialogs, 1);
+  sent.length = 0;
+  await p._runShop();
+  assert.equal(sent.length, 0);
+  assert.equal(dialogs, 2);
+  p._onClick({ target: { closest: () => ({ dataset: { act: "shopreload" } }) } }); // "Ricarica ora"
+  assert.equal(p._shop.pending, false);
 }
 {
   // Spesa grouped by category in the user's order (saved order first, unknown ids dropped, the rest in list order);
@@ -685,8 +704,11 @@ const RECIPES = {
   assert.match(p._vCats(), /placeholder="Nuova categoria" value=""/);
   p.shadowRoot.getElementById = () => null;
   p._flash = (m) => { throw new Error(m); };
+  const setAt = sent.length;
   await p._setFoodCategory(0, "altro"); // the food name, not the row text
-  assert.deepEqual(sent.at(-1), { type: "shared_diet/set_food_category", food: "Mele", category_id: "altro" });
+  assert.deepEqual(sent[setAt], { type: "shared_diet/set_food_category", food: "Mele", category_id: "altro" });
+  assert.equal(sent.at(-1).type, "shared_diet/get_category_order"); // own change: the preview reloads, no dialog
+  await new Promise((r) => setTimeout(r));
   const before = sent.length;
   await p._setFoodCategory(0, ""); // already automatic: nothing sent
   await p._renameCategory("carne", { value: "  Carne " });
@@ -706,8 +728,10 @@ const RECIPES = {
   assert.ok(renders > 0);
   p._render = realRender;
   p._view = "shop";
+  p._shop.preview = [{ text: "Mele - 2 pz", food: "Mele", category: "frutta" }, { text: "Pollo - 300 g", food: "Pollo", category: "carne", manual: true }];
+  const backAt = sent.length;
   await p._setFoodCategory(1, ""); // back to automatic
-  assert.deepEqual(sent.at(-1), { type: "shared_diet/set_food_category", food: "Pollo", category_id: null });
+  assert.deepEqual(sent[backAt], { type: "shared_diet/set_food_category", food: "Pollo", category_id: null });
   await p._renameCategory("carne", { value: " Macelleria " });
   assert.deepEqual(sent.at(-1), { type: "shared_diet/rename_category", category_id: "carne", name: "Macelleria" });
   // Toasts carry text only: no toast for a category change, the fixed text for a rename (not the reply object).

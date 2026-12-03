@@ -275,6 +275,14 @@ async def test_shopping_edited_qty(hass, client):
     resp = await call(client, "shopping", **base, qty={"Pasta - 80 g": 1})
     assert "Pasta - 80 g" in [r["text"] for r in resp["result"]["items"]]
 
+    # Adding again overwrites the same foods (any spelling, any status); other items stay.
+    await client.store.async_add_shopping(["Detersivo", "pasta - 1 kg"])
+    uid = next(i["uid"] for i in client.store.shopping if i["summary"] == "pasta - 1 kg")
+    await client.store.async_update_shopping(uid, None, "completed")
+    resp = await call(client, "shopping", **base, add=True, qty={"Pasta - 80 g": 40})
+    assert resp["success"]
+    assert sorted(i["summary"] for i in client.store.shopping) == ["Detersivo", "Pasta - 40 g", "Sale (q.b.)"]
+
 
 async def test_shopping_bad_range_rejected(client):
     base = {"profile_ids": None, "add": True, "start": MONDAY.isoformat()}
