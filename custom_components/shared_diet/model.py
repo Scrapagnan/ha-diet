@@ -148,6 +148,20 @@ def food_of(text: str) -> str:
     return _NOTE_SUFFIX.sub("", _QTY_SUFFIX.sub("", text)) or text
 
 
+_QTY_ROW = re.compile(r"^(.+) - \d[\d.,e+-]*(?: (.*))?$")
+
+
+def row_key(text: str) -> tuple[str, str | None]:
+    """A shopping item's identity apart from its quantity: (food, unit) for a row with one, the same for any quantity
+    ("Pollo - 1,05 kg" and "pollo - 300 g" give ("pollo", "g"): rows over 1000 g are written in kg); the whole text,
+    folded, otherwise ("Sale (q.b.)", "Pane"). Two items with the same key differ at most by their quantity."""
+    m = _QTY_ROW.match(" ".join(text.split()))
+    if not m:
+        return fold_name(text), None
+    unit = (m[2] or "").casefold()
+    return fold_name(m[1]), "g" if unit == "kg" else unit
+
+
 def effective_order(saved: list[str], categories: list[dict]) -> list[str]:
     """A user's category order: their saved order on existing categories, then the others in list order."""
     ids = [c["id"] for c in categories]

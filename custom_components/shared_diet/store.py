@@ -11,7 +11,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.storage import Store
 
 from .const import DEFAULT_CATEGORIES, FALLBACK_CATEGORY, STORAGE_KEY, STORAGE_VERSION
-from .model import effective_order, fold_name, food_of
+from .model import effective_order, fold_name, row_key
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -359,10 +359,11 @@ class DietStore:
         return copy.deepcopy(self._shopping)
 
     async def async_add_shopping(self, texts: list[str], replace: bool = False) -> None:
-        """replace: items already on the list for the same foods go first (any status), so the new rows take over."""
+        """replace: an item already on the list (any status) that differs from a new row at most by its quantity
+        (row_key) goes first, so the new row takes over. Other text for the same food ("Pane (integrale)") stays."""
         if replace:
-            foods = {fold_name(food_of(t)) for t in texts}
-            self._shopping = [i for i in self._shopping if fold_name(food_of(i["summary"])) not in foods]
+            keys = {row_key(t) for t in texts}
+            self._shopping = [i for i in self._shopping if row_key(i["summary"]) not in keys]
         self._shopping +=[{"uid": uuid.uuid4().hex, "summary": t, "status": "needs_action"} for t in texts]
         await self._async_shopping_changed()
 

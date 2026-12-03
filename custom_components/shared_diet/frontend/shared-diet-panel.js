@@ -863,6 +863,13 @@ class SharedDietPanel extends HTMLElement {
     if (this._view === "shop") this._render();
   }
 
+  // Another period or other profiles: different amounts, so the user's edits (quantities, unticked rows) start over.
+  _newShopRange() {
+    this._shop.qty.clear();
+    this._shop.skip.clear();
+    return this._loadShop();
+  }
+
   _shopItems() {
     const msg = this._shopMsg();
     const wanted = msg.profile_ids?.length !== 0 && this._activeIds().length;
@@ -876,8 +883,14 @@ class SharedDietPanel extends HTMLElement {
 
   // A push while a preview is on screen: recomputed in the background, nothing redrawn. If what the tab shows changed,
   // a modal dialog asks for the reload; "Aggiungi alla lista" stays blocked until then (the server would add rows
-  // the user has not seen). Edits survive the reload (rowKey).
-  async _checkShop() {
+  // the user has not seen). An add asked while the check runs waits for it (_runShop). Edits survive the reload (rowKey).
+  _checkShop() {
+    const check = this._shop.check = this._recheckShop();
+    check.finally(() => { if (this._shop.check === check) this._shop.check = null; });
+    return check;
+  }
+
+  async _recheckShop() {
     const seq = ++this._shop.seq;
     let items = null;
     try {
@@ -885,19 +898,24 @@ class SharedDietPanel extends HTMLElement {
     } catch { /* unknown: ask for the reload, which reports the error */ }
     if (seq !== this._shop.seq || this._view !== "shop") return;
     if (items && this._shopSig(items) === this._shop.sig) return;
-    this._shop.pending = true;
+    this._shop.pending = items
+      ? "La spesa è cambiata: qualcuno ha modificato la sua dieta. Ricarica la lista per vedere le modifiche."
+      : "Impossibile verificare se la spesa è cambiata. Ricarica la lista per aggiornarla.";
     this._showReload();
   }
 
+  // Closing it any way (the button, Esc) reloads the preview: never a stale preview left without the dialog.
   _showReload() {
-    if (!this.shadowRoot.getElementById("reload")) {
+    let dlg = this.shadowRoot.getElementById("reload");
+    if (!dlg) {
       this.shadowRoot.querySelector(".app")?.insertAdjacentHTML("beforeend", `<dialog id="reload" aria-labelledby="reload-t">
-        <p id="reload-t">La spesa è cambiata: qualcuno ha modificato la sua dieta. Ricarica la pagina per vedere le modifiche.</p>
-        <div class="row end"><button class="primary" data-act="shopreload">Ricarica ora</button></div></dialog>`);
-      this.shadowRoot.getElementById("reload")?.addEventListener("cancel", (e) => e.preventDefault()); // Esc: still stale
+        <p id="reload-t"></p><div class="row end"><button class="primary" data-act="shopreload">Ricarica ora</button></div></dialog>`);
+      dlg = this.shadowRoot.getElementById("reload");
+      dlg?.addEventListener("close", () => { if (this._shop.pending) this._loadShop(); });
     }
-    const dlg = this.shadowRoot.getElementById("reload");
-    if (dlg && !dlg.open) dlg.showModal();
+    if (!dlg) return;
+    dlg.querySelector("p").textContent = this._shop.pending;
+    if (!dlg.open) dlg.showModal();
   }
 
   // Master switch: true/false/mixed over the previewed rows.
@@ -908,7 +926,8 @@ class SharedDietPanel extends HTMLElement {
   }
 
   // Adds the selected rows to the family list, then shows it (Lista tab).
-  _runShop() {
+  async _runShop() {
+    if (this._shop.check) await this._shop.check; // a push is being checked: its outcome decides
     if (!this._shop.preview || this._shop.failed) return;
     if (this._shop.pending) return this._showReload();
     const exclude = this._shop.preview.filter((r) => this._shop.skip.has(rowKey(r))).map((r) => r.text);
@@ -1240,7 +1259,7 @@ class SharedDietPanel extends HTMLElement {
       case "cadence":
         this._shop.cadence = el.value;
         try { localStorage.setItem("shared_diet.cadence", el.value); } catch { /* storage blocked */ }
-        return this._loadShop();
+        return this._newShopRange();
       case "rfield":
         const r = this._rDraft(d.rid);
         if (!r) return;
@@ -1265,7 +1284,7 @@ class SharedDietPanel extends HTMLElement {
       case "sprof":
         if (el.checked) this._shop.off.delete(d.id);
         else this._shop.off.add(d.id);
-        return this._loadShop();
+        return this._newShopRange();
       case "sitem": {
         // Updated in place: a full render would move focus away from the switch.
         const r = this._shop.preview?.[Number(d.i)];

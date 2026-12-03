@@ -630,16 +630,30 @@ const RECIPES = {
   await p._checkShop();
   assert.equal(p._shop.pending, false);
   assert.equal(dialogs, 0);
-  p._hass.callWS = async (m) => { sent.push(m); return { items: [{ ...OLIO, text: "Olio - 20 ml" }] }; };
-  await p._checkShop();
-  assert.equal(p._shop.pending, true);
-  assert.equal(dialogs, 1);
+  // An add asked while the check runs waits for it: then it is blocked, not sent with the old rows.
+  let answer;
   sent.length = 0;
-  await p._runShop();
-  assert.equal(sent.length, 0);
-  assert.equal(dialogs, 2);
+  p._hass.callWS = (m) => { sent.push(m); return new Promise((r) => { answer = r; }); };
+  p._checkShop();
+  const adding = p._runShop();
+  answer({ items: [{ ...OLIO, text: "Olio - 20 ml" }] });
+  await adding;
+  assert.equal(sent.length, 1); // the check only
+  assert.match(p._shop.pending, /qualcuno ha modificato la sua dieta/);
+  assert.equal(dialogs, 2); // shown by the check, again by the blocked add
+  assert.equal(p._shop.check, null);
   p._onClick({ target: { closest: () => ({ dataset: { act: "shopreload" } }) } }); // "Ricarica ora"
   assert.equal(p._shop.pending, false);
+  // A failed check says so (not that a diet changed).
+  p._hass.callWS = async () => { throw new Error("x"); };
+  await p._checkShop();
+  assert.match(p._shop.pending, /Impossibile verificare/);
+  // Another period: the user's edits start over.
+  p._shop.qty.set("olio|ml", "5");
+  p._shop.skip.add("olio|ml");
+  p._hass.callWS = async () => ({ items: [], order: [] });
+  p._onChange({ target: { dataset: { ch: "cadence" }, value: "2w" } });
+  assert.equal(p._shop.qty.size + p._shop.skip.size, 0);
 }
 {
   // Spesa grouped by category in the user's order (saved order first, unknown ids dropped, the rest in list order);
