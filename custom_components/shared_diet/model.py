@@ -164,7 +164,7 @@ def row_key(text: str) -> tuple[str, str | None]:
 
 def shopping_key(row: dict) -> tuple[str, str | None]:
     """row_key of a shopping_items row by its food and unit, not its text: one over 1000 g, written in kg, keeps "g"."""
-    return row_key(row["text"]) if row["qty"] is None else (row["food"].casefold(), row["unit"])
+    return row_key(row["text"]) if row["qty"] is None else (row["food"].casefold(), " ".join(row["unit"].split()))
 
 
 def effective_order(saved: list[str], categories: list[dict]) -> list[str]:
