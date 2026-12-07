@@ -16,7 +16,7 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import config_validation as cv
 
 from .const import DOMAIN
-from .model import category_for, fold_name, food_of, shopping_items, shopping_text
+from .model import category_for, fold_name, food_of, shopping_items, shopping_key, shopping_text
 from .todo import UNIQUE_ID as SHOPPING_UNIQUE_ID
 from .store import (
     MAX_CATEGORIES,
@@ -342,6 +342,10 @@ async def ws_delete_recipe(hass: HomeAssistant, connection: websocket_api.Active
     connection.send_result(msg["id"], {})
 
 
+# A shopping preview row, as the panel names it back: its food and unit.
+SHOP_ROW = vol.Schema({vol.Required("food"): _capped(str, MAX_ROW_LEN), vol.Required("unit"): _capped(str, MAX_ROW_LEN)})
+
+
 @websocket_api.websocket_command(
     {
         vol.Required("type"): "shared_diet/shopping",
@@ -350,10 +354,13 @@ async def ws_delete_recipe(hass: HomeAssistant, connection: websocket_api.Active
         vol.Required("profile_ids"): vol.Any(None, [str]),
         # True: the rows are added to the family shopping list (todo entity); otherwise only previewed.
         vol.Optional("add", default=False): bool,
-        vol.Optional("exclude", default=[]): _capped([_capped(str, MAX_ROW_LEN)], MAX_EXCLUDE),
-        # Quantities edited in the panel, by row text: the row is added with this quantity instead (rows with one only).
-        vol.Optional("qty", default=dict): _capped(
-            {_capped(str, MAX_ROW_LEN): vol.All(_nonnull_qty, vol.Range(min=0, min_included=False, max=MAX_SHOP_QTY))}, MAX_EXCLUDE
+        # Excluded rows and edited quantities name a preview row by its food and unit, not its text: a quantity
+        # recomputed since the preview must not undo the user's choice. Edited: the row is added with this quantity
+        # instead (rows with one only).
+        vol.Optional("exclude", default=[]): _capped([SHOP_ROW], MAX_EXCLUDE),
+        vol.Optional("qty", default=[]): _capped(
+            [SHOP_ROW.extend({vol.Required("qty"): vol.All(_nonnull_qty, vol.Range(min=0, min_included=False, max=MAX_SHOP_QTY))})],
+            MAX_EXCLUDE,
         ),
     }
 )
@@ -387,14 +394,17 @@ async def ws_shopping(hass: HomeAssistant, connection: websocket_api.ActiveConne
         if entity_id is None or not connection.user.permissions.check_entity(entity_id, POLICY_CONTROL):
             connection.send_error(msg["id"], "unauthorized", "Non hai i permessi sulla lista della spesa")
             return
-        excluded = set(msg["exclude"])
-        items = [row for row in items if row["text"] not in excluded]
-        edited = msg["qty"]
+        def key(row: dict) -> tuple[str, str]:  # as shopping_items groups rows
+            return " ".join(row["food"].split()).casefold(), row["unit"].strip().casefold()
+
+        excluded = {key(row) for row in msg["exclude"]}
+        items = [row for row in items if key(row) not in excluded]
+        edited = {key(row): row["qty"] for row in msg["qty"]}
         for row in items:
-            if row["qty"] is not None and row["text"] in edited:
-                row["qty"] = edited[row["text"]]
+            if row["qty"] is not None and key(row) in edited:
+                row["qty"] = edited[key(row)]
                 row["text"] = shopping_text(row["food"], row["qty"], row["unit"])
-        await store.async_add_shopping([row["text"] for row in items], replace=True)
+        await store.async_add_shopping([row["text"] for row in items], replace=[shopping_key(row) for row in items])
     connection.send_result(msg["id"], {"items": items})
 
 

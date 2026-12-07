@@ -152,14 +152,19 @@ _QTY_ROW = re.compile(r"^(.+) - \d[\d.,e+-]*(?: (.*))?$")
 
 
 def row_key(text: str) -> tuple[str, str | None]:
-    """A shopping item's identity apart from its quantity: (food, unit) for a row with one, the same for any quantity
-    ("Pollo - 1,05 kg" and "pollo - 300 g" give ("pollo", "g"): rows over 1000 g are written in kg); the whole text,
-    folded, otherwise ("Sale (q.b.)", "Pane"). Two items with the same key differ at most by their quantity."""
-    m = _QTY_ROW.match(" ".join(text.split()))
+    """A shopping item's identity apart from its quantity, as written: (food, unit) for a row with one ("pollo - 300 g"
+    gives ("pollo", "g"), "Pollo - 1,05 kg" ("pollo", "kg")); the whole text otherwise ("Sale (q.b.)", "Pane"). Case
+    and spaces aside, like shopping_items' rows: "Caffè" and "Caffe" differ."""
+    text = " ".join(text.split())
+    m = _QTY_ROW.match(text)
     if not m:
-        return fold_name(text), None
-    unit = (m[2] or "").casefold()
-    return fold_name(m[1]), "g" if unit == "kg" else unit
+        return text.casefold(), None
+    return m[1].casefold(), (m[2] or "").casefold()
+
+
+def shopping_key(row: dict) -> tuple[str, str | None]:
+    """row_key of a shopping_items row by its food and unit, not its text: one over 1000 g, written in kg, keeps "g"."""
+    return row_key(row["text"]) if row["qty"] is None else (row["food"].casefold(), " ".join(row["unit"].split()))
 
 
 def effective_order(saved: list[str], categories: list[dict]) -> list[str]:

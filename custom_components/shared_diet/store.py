@@ -358,12 +358,18 @@ class DietStore:
     def shopping(self) -> list[dict]:
         return copy.deepcopy(self._shopping)
 
-    async def async_add_shopping(self, texts: list[str], replace: bool = False) -> None:
-        """replace: an item already on the list (any status) that differs from a new row at most by its quantity
-        (row_key) goes first, so the new row takes over. Other text for the same food ("Pane (integrale)") stays."""
+    async def async_add_shopping(self, texts: list[str], replace: list[tuple] | None = None) -> None:
+        """replace: the new rows' keys (shopping_key). An item already on the list (any status) that differs from a new
+        row at most by its quantity (row_key) goes first, so the new row takes over; one in kg may be a row over 1000 g,
+        so a new row in g takes it too. Other text for the same food ("Pane (integrale)") stays."""
         if replace:
-            keys = {row_key(t) for t in texts}
-            self._shopping = [i for i in self._shopping if row_key(i["summary"]) not in keys]
+            keys = set(replace)
+
+            def replaced(key: tuple) -> bool:
+                food, unit = key
+                return key in keys or (unit == "kg" and (food, "g") in keys)
+
+            self._shopping = [i for i in self._shopping if not replaced(row_key(i["summary"]))]
         self._shopping +=[{"uid": uuid.uuid4().hex, "summary": t, "status": "needs_action"} for t in texts]
         await self._async_shopping_changed()
 

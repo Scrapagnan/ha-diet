@@ -161,16 +161,16 @@ const TYPING = '[data-ch="catname"], #newcat, #newitem, #newqty';
 // computed quantity and so changes whenever a diet does. An edit must survive that reload.
 const rowKey = (r) => `${r.food.toLowerCase()}|${r.unit}`;
 
-// Edited quantities to send with "Aggiungi alla lista": {row text: qty} for selected rows with a quantity whose field
+// Edited quantities to send with "Aggiungi alla lista": [{food, unit, qty}] for selected rows with a quantity whose field
 // was changed. An empty field keeps the computed quantity; anything else must be a number > 0.
 function shopQty(rows, edits, skip) {
-  const out = {};
+  const out = [];
   for (const r of rows ?? []) {
     const raw = edits.get(rowKey(r));
     if (r.qty === null || skip.has(rowKey(r)) || raw === undefined || String(raw).trim() === "") continue;
     const n = Number(raw);
     if (!Number.isFinite(n) || n <= 0 || n > MAX_SHOP_QTY) throw new Error(`Quantità non valida per ${r.food}`);
-    if (n !== r.qty) out[r.text] = n;
+    if (n !== r.qty) out.push({ food: r.food, unit: r.unit, qty: n });
   }
   return out;
 }
@@ -828,8 +828,8 @@ class SharedDietPanel extends HTMLElement {
     return this._todoList.watch?.toggle(uid);
   }
 
-  _shopMsg() {
-    const { from, to } = cadenceRange(this._shop.cadence);
+  // range: a period from cadenceRange; an add sends the preview's, the one the user saw.
+  _shopMsg({ from, to }) {
     const ids = this._activeIds();
     const selected = ids.filter((id) => !this._shop.off.has(id));
     return { type: "shared_diet/shopping", start: from, end: to, profile_ids: selected.length === ids.length ? null : selected };
@@ -844,11 +844,12 @@ class SharedDietPanel extends HTMLElement {
     this._shop.preview = null;
     this._shop.failed = false;
     if (this._view === "shop") this._render();
+    const range = cadenceRange(this._shop.cadence);
     let items = [], order = null, failed = null;
     try {
       // The user's category order comes along: it groups the preview and lists the categories.
       [items, order] = await Promise.all([
-        this._shopItems(),
+        this._shopItems(range),
         this._hass.callWS({ type: "shared_diet/get_category_order" }).then((r) => r.order),
       ]);
     } catch (err) {
@@ -858,20 +859,22 @@ class SharedDietPanel extends HTMLElement {
     if (failed) this._flash(failed?.message || "Impossibile calcolare la spesa");
     if (order) this._shop.order = order;
     this._shop.preview = failed ? [] : items;
+    this._shop.range = range;
     this._shop.failed = !!failed;
     this._shop.sig = this._shopSig(items);
     if (this._view === "shop") this._render();
   }
 
-  // Another period or other profiles: different amounts, so the user's edits (quantities, unticked rows) start over.
+  // Another cadence or other profiles: different amounts, so the user's edits (quantities, unticked rows) start over.
+  // A new day (the reload asked by _runShop) keeps them, like a diet change: same rows, shifted by a day.
   _newShopRange() {
     this._shop.qty.clear();
     this._shop.skip.clear();
     return this._loadShop();
   }
 
-  _shopItems() {
-    const msg = this._shopMsg();
+  _shopItems(range) {
+    const msg = this._shopMsg(range);
     const wanted = msg.profile_ids?.length !== 0 && this._activeIds().length;
     return wanted ? this._hass.callWS(msg).then((r) => r.items) : Promise.resolve([]);
   }
@@ -894,7 +897,7 @@ class SharedDietPanel extends HTMLElement {
     const seq = ++this._shop.seq;
     let items = null;
     try {
-      items = await this._shopItems();
+      items = await this._shopItems(this._shop.range); // the preview's period: a new day is caught on add (_runShop)
     } catch { /* unknown: ask for the reload, which reports the error */ }
     if (seq !== this._shop.seq || this._view !== "shop") return;
     if (items && this._shopSig(items) === this._shop.sig) return;
@@ -930,7 +933,11 @@ class SharedDietPanel extends HTMLElement {
     if (this._shop.check) await this._shop.check; // a push is being checked: its outcome decides
     if (!this._shop.preview || this._shop.failed) return;
     if (this._shop.pending) return this._showReload();
-    const exclude = this._shop.preview.filter((r) => this._shop.skip.has(rowKey(r))).map((r) => r.text);
+    if (cadenceRange(this._shop.cadence).from !== this._shop.range.from) { // open since yesterday: another period
+      this._shop.pending = "È cambiato il giorno. Ricarica la lista per aggiornare il periodo della spesa.";
+      return this._showReload();
+    }
+    const exclude = this._shop.preview.filter((r) => this._shop.skip.has(rowKey(r))).map(({ food, unit }) => ({ food, unit }));
     if (this._shopAll() === "false") return this._flash("Nessun alimento selezionato");
     let qty;
     try {
@@ -939,7 +946,7 @@ class SharedDietPanel extends HTMLElement {
       return this._flash(err.message);
     }
     return this._run(async () => {
-      await this._hass.callWS({ ...this._shopMsg(), add: true, exclude, qty });
+      await this._hass.callWS({ ...this._shopMsg(this._shop.range), add: true, exclude, qty });
       this._shop.qty.clear(); // added: next time the fields start from the computed quantities
       this._view = "list";
       this._listWatch();
