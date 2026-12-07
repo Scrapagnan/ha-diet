@@ -609,9 +609,25 @@ const RECIPES = {
   p._shop.skip = new Set(["pasta|g"]);
   p.dispatchEvent = () => {};
   p._flash = (m) => { throw new Error(m); };
+  // Previewed yesterday (panel left open): the add is blocked by the reload dialog, nothing sent.
+  {
+    const show = p._showReload;
+    let shown = 0;
+    p._showReload = () => shown++;
+    p._shop.range = cadenceRange("1w", "2000-01-01");
+    await p._runShop();
+    assert.equal(sent.length, 0);
+    assert.equal(shown, 1);
+    assert.match(p._shop.pending, /cambiato il giorno/);
+    p._shop.pending = false;
+    p._showReload = show;
+  }
+  // The add sends the preview's period, not one recomputed at the click.
+  p._shop.range = cadenceRange(p._shop.cadence);
   await p._runShop();
   assert.deepEqual(plain(sent[0]).exclude, ["Pasta - 80 g"]);
   assert.equal(sent[0].add, true);
+  assert.deepEqual([sent[0].start, sent[0].end], [p._shop.range.from, p._shop.range.to]);
   assert.equal(p._view, "list");
   assert.equal(p._todoList.watch.entity, "todo.lista_della_spesa"); // the integration's own list
   p._view = "shop";

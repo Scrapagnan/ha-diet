@@ -16,7 +16,7 @@ from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import config_validation as cv
 
 from .const import DOMAIN
-from .model import category_for, fold_name, food_of, shopping_items, shopping_text
+from .model import category_for, fold_name, food_of, row_key, shopping_items, shopping_text
 from .todo import UNIQUE_ID as SHOPPING_UNIQUE_ID
 from .store import (
     MAX_CATEGORIES,
@@ -351,7 +351,9 @@ async def ws_delete_recipe(hass: HomeAssistant, connection: websocket_api.Active
         # True: the rows are added to the family shopping list (todo entity); otherwise only previewed.
         vol.Optional("add", default=False): bool,
         vol.Optional("exclude", default=[]): _capped([_capped(str, MAX_ROW_LEN)], MAX_EXCLUDE),
-        # Quantities edited in the panel, by row text: the row is added with this quantity instead (rows with one only).
+        # Excluded rows and edited quantities name a row by its text in the preview, matched by row_key (food and unit):
+        # a quantity recomputed since the preview must not undo the user's choice. Edited quantities: the row is added
+        # with this quantity instead (rows with one only).
         vol.Optional("qty", default=dict): _capped(
             {_capped(str, MAX_ROW_LEN): vol.All(_nonnull_qty, vol.Range(min=0, min_included=False, max=MAX_SHOP_QTY))}, MAX_EXCLUDE
         ),
@@ -387,12 +389,12 @@ async def ws_shopping(hass: HomeAssistant, connection: websocket_api.ActiveConne
         if entity_id is None or not connection.user.permissions.check_entity(entity_id, POLICY_CONTROL):
             connection.send_error(msg["id"], "unauthorized", "Non hai i permessi sulla lista della spesa")
             return
-        excluded = set(msg["exclude"])
-        items = [row for row in items if row["text"] not in excluded]
-        edited = msg["qty"]
+        excluded = {row_key(text) for text in msg["exclude"]}
+        items = [row for row in items if row_key(row["text"]) not in excluded]
+        edited = {row_key(text): qty for text, qty in msg["qty"].items()}
         for row in items:
-            if row["qty"] is not None and row["text"] in edited:
-                row["qty"] = edited[row["text"]]
+            if row["qty"] is not None and (key := row_key(row["text"])) in edited:
+                row["qty"] = edited[key]
                 row["text"] = shopping_text(row["food"], row["qty"], row["unit"])
         await store.async_add_shopping([row["text"] for row in items], replace=True)
     connection.send_result(msg["id"], {"items": items})

@@ -251,6 +251,10 @@ async def test_shopping_preview_and_exclude(hass, client):
     assert [r["text"] for r in resp["result"]["items"]] == ["Pasta - 80 g"]
     assert [i["summary"] for i in client.store.shopping] == ["Pasta - 80 g"]
 
+    # Rows are matched by food and unit, not text: a quantity recomputed since the preview keeps the exclusion.
+    resp = await call(client, "shopping", **base, add=True, exclude=["Olio - 5 ml"])
+    assert [r["text"] for r in resp["result"]["items"]] == ["Pasta - 80 g"]
+
     resp = await call(client, "shopping", **base, exclude=["x" * 1001])  # each excluded row is length-capped
     assert not resp["success"]
 
@@ -270,6 +274,10 @@ async def test_shopping_edited_qty(hass, client):
     resp = await call(client, "shopping", **base, add=True, qty={"Pasta - 80 g": 250.5, "Sale (q.b.)": 3, "Riso - 1 g": 9})
     assert resp["success"]
     assert sorted(i["summary"] for i in client.store.shopping) == ["Pasta - 250,5 g", "Sale (q.b.)"]
+
+    # An edit names the row by its preview text: still applied when the quantity was recomputed since.
+    resp = await call(client, "shopping", **base, add=True, qty={"Pasta - 70 g": 120})
+    assert "Pasta - 120 g" in [r["text"] for r in resp["result"]["items"]]
 
     # Preview ignores edits.
     resp = await call(client, "shopping", **base, qty={"Pasta - 80 g": 1})
