@@ -625,7 +625,7 @@ const RECIPES = {
   // The add sends the preview's period, not one recomputed at the click.
   p._shop.range = cadenceRange(p._shop.cadence);
   await p._runShop();
-  assert.deepEqual(plain(sent[0]).exclude, ["Pasta - 80 g"]);
+  assert.deepEqual(plain(sent[0]).exclude, [{ food: "Pasta", unit: "g" }]); // by food and unit, not text
   assert.equal(sent[0].add, true);
   assert.deepEqual([sent[0].start, sent[0].end], [p._shop.range.from, p._shop.range.to]);
   assert.equal(p._view, "list");

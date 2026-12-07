@@ -247,15 +247,13 @@ async def test_shopping_preview_and_exclude(hass, client):
     assert [r["text"] for r in resp["result"]["items"]] == ["Olio - 10 ml", "Pasta - 80 g"]  # category order: ingredienti before pasta
     assert client.store.shopping == []
 
-    resp = await call(client, "shopping", **base, add=True, exclude=["Olio - 10 ml"])
+    resp = await call(client, "shopping", **base, add=True, exclude=[{"food": "Olio", "unit": "ml"}])
     assert [r["text"] for r in resp["result"]["items"]] == ["Pasta - 80 g"]
     assert [i["summary"] for i in client.store.shopping] == ["Pasta - 80 g"]
 
-    # Rows are matched by food and unit, not text: a quantity recomputed since the preview keeps the exclusion.
-    resp = await call(client, "shopping", **base, add=True, exclude=["Olio - 5 ml"])
-    assert [r["text"] for r in resp["result"]["items"]] == ["Pasta - 80 g"]
-
-    resp = await call(client, "shopping", **base, exclude=["x" * 1001])  # each excluded row is length-capped
+    resp = await call(client, "shopping", **base, exclude=[{"food": "x" * 1001, "unit": "g"}])  # length-capped
+    assert not resp["success"]
+    resp = await call(client, "shopping", **base, exclude=["Olio - 10 ml"])  # by food and unit, not text
     assert not resp["success"]
 
 
@@ -266,21 +264,17 @@ async def test_shopping_edited_qty(hass, client):
     base = {"start": MONDAY.isoformat(), "end": MONDAY.isoformat(), "profile_ids": None}
 
     for bad in (0, -5, 100_001, "100", None, True):  # a quantity must be a number > 0
-        resp = await call(client, "shopping", **base, add=True, qty={"Pasta - 80 g": bad})
+        resp = await call(client, "shopping", **base, add=True, qty=[{"food": "Pasta", "unit": "g", "qty": bad}])
         assert not resp["success"], bad
     assert client.store.shopping == []
 
     # Rows without a quantity and unknown rows ignore edits; the edited row is added with its new quantity.
-    resp = await call(client, "shopping", **base, add=True, qty={"Pasta - 80 g": 250.5, "Sale (q.b.)": 3, "Riso - 1 g": 9})
+    resp = await call(client, "shopping", **base, add=True, qty=[{"food": "Pasta", "unit": "g", "qty": 250.5}, {"food": "Sale", "unit": "", "qty": 3}, {"food": "Riso", "unit": "g", "qty": 9}])
     assert resp["success"]
     assert sorted(i["summary"] for i in client.store.shopping) == ["Pasta - 250,5 g", "Sale (q.b.)"]
 
-    # An edit names the row by its preview text: still applied when the quantity was recomputed since.
-    resp = await call(client, "shopping", **base, add=True, qty={"Pasta - 70 g": 120})
-    assert "Pasta - 120 g" in [r["text"] for r in resp["result"]["items"]]
-
     # Preview ignores edits.
-    resp = await call(client, "shopping", **base, qty={"Pasta - 80 g": 1})
+    resp = await call(client, "shopping", **base, qty=[{"food": "Pasta", "unit": "g", "qty": 1}])
     assert "Pasta - 80 g" in [r["text"] for r in resp["result"]["items"]]
 
     # Adding again overwrites an item that differs at most by its quantity (same food and unit, any spelling or
@@ -288,11 +282,38 @@ async def test_shopping_edited_qty(hass, client):
     await client.store.async_add_shopping(["Detersivo", "pasta - 1,5 kg", "Pasta", "Pasta (integrale)", "Pasta - 2 pz"])
     uid = next(i["uid"] for i in client.store.shopping if i["summary"] == "pasta - 1,5 kg")
     await client.store.async_update_shopping(uid, None, "completed")
-    resp = await call(client, "shopping", **base, add=True, qty={"Pasta - 80 g": 40})
+    resp = await call(client, "shopping", **base, add=True, qty=[{"food": "Pasta", "unit": "g", "qty": 40}])
     assert resp["success"]
     assert sorted(i["summary"] for i in client.store.shopping) == [
         "Detersivo", "Pasta", "Pasta (integrale)", "Pasta - 2 pz", "Pasta - 40 g", "Sale (q.b.)"
     ]
+
+
+async def test_shopping_rows_by_food_and_unit(hass, client):
+    """Exclusions and edits name a row by its food and unit: rows apart in the preview stay apart (g and kg, accents),
+    and so does replacing what is already on the list."""
+    profile = own_profile(client)
+    profile["week"]["0"] = [meal("m", "12:00", [[
+        {"alts": [item("Pollo", 300.0)]}, {"alts": [item("Pollo", 1.0, "kg")]},
+        {"alts": [item("Caffè", 5.0)]}, {"alts": [item("Caffe", 7.0)]},
+    ]])]
+    assert (await call(client, "save_profile", profile=profile))["success"]
+    base = {"start": MONDAY.isoformat(), "end": MONDAY.isoformat(), "profile_ids": None}
+    await client.store.async_add_shopping(["Caffe - 9 g", "Caffè - 1 g", "pollo - 2 kg"])
+
+    resp = await call(
+        client, "shopping", **base, add=True,
+        exclude=[{"food": "Pollo", "unit": "kg"}, {"food": "Caffè", "unit": "g"}],
+        qty=[{"food": "Pollo", "unit": "g", "qty": 120}],
+    )
+    assert sorted(r["text"] for r in resp["result"]["items"]) == ["Caffe - 7 g", "Pollo - 120 g"]
+    # "Caffe - 9 g" and the kg item (maybe a row over 1000 g) give way; "Caffè - 1 g" is another food.
+    assert sorted(i["summary"] for i in client.store.shopping) == ["Caffe - 7 g", "Caffè - 1 g", "Pollo - 120 g"]
+
+    # A row over 1000 g, written in kg, still takes over the item in g.
+    resp = await call(client, "shopping", **base, add=True, qty=[{"food": "Pollo", "unit": "g", "qty": 1500}])
+    assert "Pollo - 1,5 kg" in [i["summary"] for i in client.store.shopping]
+    assert "Pollo - 120 g" not in [i["summary"] for i in client.store.shopping]
 
 
 async def test_shopping_bad_range_rejected(client):

@@ -161,16 +161,16 @@ const TYPING = '[data-ch="catname"], #newcat, #newitem, #newqty';
 // computed quantity and so changes whenever a diet does. An edit must survive that reload.
 const rowKey = (r) => `${r.food.toLowerCase()}|${r.unit}`;
 
-// Edited quantities to send with "Aggiungi alla lista": {row text: qty} for selected rows with a quantity whose field
+// Edited quantities to send with "Aggiungi alla lista": [{food, unit, qty}] for selected rows with a quantity whose field
 // was changed. An empty field keeps the computed quantity; anything else must be a number > 0.
 function shopQty(rows, edits, skip) {
-  const out = {};
+  const out = [];
   for (const r of rows ?? []) {
     const raw = edits.get(rowKey(r));
     if (r.qty === null || skip.has(rowKey(r)) || raw === undefined || String(raw).trim() === "") continue;
     const n = Number(raw);
     if (!Number.isFinite(n) || n <= 0 || n > MAX_SHOP_QTY) throw new Error(`Quantità non valida per ${r.food}`);
-    if (n !== r.qty) out[r.text] = n;
+    if (n !== r.qty) out.push({ food: r.food, unit: r.unit, qty: n });
   }
   return out;
 }
@@ -865,7 +865,8 @@ class SharedDietPanel extends HTMLElement {
     if (this._view === "shop") this._render();
   }
 
-  // Another period or other profiles: different amounts, so the user's edits (quantities, unticked rows) start over.
+  // Another cadence or other profiles: different amounts, so the user's edits (quantities, unticked rows) start over.
+  // A new day (the reload asked by _runShop) keeps them, like a diet change: same rows, shifted by a day.
   _newShopRange() {
     this._shop.qty.clear();
     this._shop.skip.clear();
@@ -936,7 +937,7 @@ class SharedDietPanel extends HTMLElement {
       this._shop.pending = "È cambiato il giorno. Ricarica la lista per aggiornare il periodo della spesa.";
       return this._showReload();
     }
-    const exclude = this._shop.preview.filter((r) => this._shop.skip.has(rowKey(r))).map((r) => r.text);
+    const exclude = this._shop.preview.filter((r) => this._shop.skip.has(rowKey(r))).map(({ food, unit }) => ({ food, unit }));
     if (this._shopAll() === "false") return this._flash("Nessun alimento selezionato");
     let qty;
     try {
